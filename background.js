@@ -1,13 +1,29 @@
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "fetchAIExplanation") {
-    // // Call our async function to get the AI response
+    // Call our async function to get the AI response
     getAIResponse(request.text)
-      .then((explanation) => sendResponse({ result: explanation }))
+      .then((explanation) => {
+        if (explanation === null) {
+          // Null indicates a missing API key or parsing failure
+          sendResponse({ error: "Unable to fetch explanation. Check your API key and try again." });
+        } else {
+          sendResponse({ result: explanation });
+        }
+      })
       .catch((error) => sendResponse({ error: "Failed to fetch from AI." }));
     // Return true to tell Chrome we will send the response asynchronously
     return true;
   }
 });
+
+/**
+ * Calls the Gemini API with the provided questions array and returns a parsed JSON
+ * array of answers. Returns `null` if the API key is missing or the response cannot be
+ * parsed as valid JSON.
+ *
+ * @param {Array} questionsArray - Array of quiz question objects.
+ * @returns {Promise<Array|null>}
+ */
 async function getAIResponse(questionsArray) {
   const storageData = await chrome.storage.local.get(["userApiKey"]);
   const API_KEY = storageData.userApiKey;
@@ -24,7 +40,7 @@ async function getAIResponse(questionsArray) {
 
   // The strict prompt engineered for JSON output, now with text_input rules
   const prompt = `
-You are an expert subject matter assistant. I am providing you with a JSON array of quiz questions. 
+You are an expert subject matter assistant. I am providing you with a JSON array of quiz questions.
 Your task is to determine the correct answer(s) for each question based on the provided options or generate a short answer if it requires text input.
 
 INPUT FORMAT:
@@ -56,9 +72,9 @@ Now, evaluate the input and provide the raw JSON output.
   try {
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: { 
+      headers: {
         "Content-Type": "application/json",
-        "x-goog-api-key": API_KEY
+        "x-goog-api-key": API_KEY,
       },
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
@@ -73,7 +89,11 @@ Now, evaluate the input and provide the raw JSON output.
 
     if (!response.ok) {
       console.error("Gemini API HTTP Error:", data);
-      throw new Error((data.error && data.error.message) ? data.error.message : `HTTP Error ${response.status}`);
+      throw new Error(
+        data.error && data.error.message
+          ? data.error.message
+          : `HTTP Error ${response.status}`
+      );
     }
 
     if (!data.candidates || !data.candidates[0]) {
@@ -90,7 +110,13 @@ Now, evaluate the input and provide the raw JSON output.
       .trim();
 
     // Parse the string into a real JavaScript Array and return it
-    return JSON.parse(cleanedText);
+    try {
+      return JSON.parse(cleanedText);
+    } catch (parseError) {
+      console.error("Failed to parse AI response as JSON:", parseError);
+      console.error("Raw AI response:", cleanedText);
+      return null;
+    }
   } catch (error) {
     console.error("API or Parsing Error:", error);
     throw error; // Rethrow to be caught in the caller
